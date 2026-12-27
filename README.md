@@ -2,7 +2,8 @@
 
 A live cricket match centre: ball-by-ball score, predictions, fan chat, and an
 assistant that answers questions from the scorecard. A simulator keeps a T20
-between India and Australia (the 2023 World Cup final teams, with simulated scores) running forever.
+between India and Australia (the 2023 World Cup final teams, with simulated scores) running
+while anyone is watching, and pauses after 10 minutes with no visitors.
 
 ## Run it
 
@@ -54,6 +55,7 @@ Redis, Gemini and notification keys are optional. See `server/.env.example`.
 | Bonus | Scorecard works offline | `hooks/useLiveMatch.js`, `client/public/sw.js` |
 | Bonus | Ask by voice, and hear the answer | `hooks/useVoice.js` |
 
+[docs/architecture.md](docs/architecture.md) shows how it fits together, and
 [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) explains how the difficult parts work.
 
 ## API

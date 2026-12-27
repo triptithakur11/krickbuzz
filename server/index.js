@@ -25,7 +25,8 @@ const { closeBus, instanceId } = require("./bus");
 const { setupWebSocket, closeWebSocket } = require("./websocket");
 const { getScorecard } = require("./scorecard");
 const {
-    MATCH_ID, initializeMatch, simulateBall, startSimulator, stopSimulator
+    MATCH_ID, initializeMatch, simulateBall, noteVisit,
+    startSimulator, stopSimulator
 } = require("./simulator");
 
 const app = express();
@@ -66,7 +67,9 @@ app.get("/api/health", (req, res) => {
     res.json({ status: "ok" });
 });
 
+// Below /api/health, so uptime monitors don't count as visitors
 app.use("/api", (req, res, next) => {
+    noteVisit();
     res.set("Cache-Control", "no-store");
     next();
 });
@@ -176,6 +179,7 @@ app.use((error, req, res, next) => {
 
 const server = http.createServer(app);
 setupWebSocket(server);
+server.on("upgrade", noteVisit);
 
 async function startServer() {
     await initializeMatch();

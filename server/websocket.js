@@ -268,6 +268,8 @@ function setupWebSocket(server) {
     }, 15000);
 }
 
+const localViewers = () => wss?.clients.size ?? 0;
+
 async function hasViewers() {
     if (wss?.clients.size) return true;
     const redis = bus.getRedis();
@@ -284,5 +286,6 @@ function closeWebSocket() {
 }
 
 module.exports = {
-    setupWebSocket, closeWebSocket, broadcast, catchUp, hasViewers
+    setupWebSocket, closeWebSocket, broadcast, catchUp, hasViewers,
+    localViewers
 };

@@ -1,7 +1,7 @@
 const prisma = require("./db");
 const config = require("./config");
 const log = require("./logger");
-const { broadcast, catchUp } = require("./websocket");
+const { broadcast, catchUp, localViewers } = require("./websocket");
 const { playBall } = require("./engine");
 const {
     settlePredictions, voidPredictions, getLeaderboard
@@ -16,7 +16,9 @@ const MATCH_FIELDS = [
     "target", "result", "striker", "nonStriker", "bowler"
 ];
 
+let started = false;
 let running = false;
+let lastVisit = 0;
 let timer;
 
 async function initializeMatch() {
@@ -123,17 +125,42 @@ async function afterBall({ ball, match, overCompleted, inningsCompleted }) {
     }
 }
 
+function isIdle() {
+    if (!config.idleStopMs) return false;
+    if (localViewers()) lastVisit = Date.now();
+    return Date.now() - lastVisit > config.idleStopMs;
+}
+
+// The match only runs while someone is using the app. Each server watches its
+// own visitors: any server that has some will bowl for everyone.
+function noteVisit() {
+    lastVisit = Date.now();
+    if (started && !running) run();
+}
+
 function startSimulator() {
+    started = true;
+    if (!config.idleStopMs) run();
+}
+
+function run() {
     if (running) return;
     running = true;
+    log.info("match running");
 
     async function tick() {
-        const started = Date.now();
+        if (isIdle()) {
+            running = false;
+            log.info("match paused, nobody is here");
+            return;
+        }
+
+        const began = Date.now();
         let delay;
 
         try {
             const { waitMs } = await simulateBall();
-            delay = waitMs ?? config.ballIntervalMs - (Date.now() - started) / 2;
+            delay = waitMs ?? config.ballIntervalMs - (Date.now() - began) / 2;
         } catch (error) {
             log.error("ball failed", { error: error.message });
             delay = 300;
@@ -146,10 +173,12 @@ function startSimulator() {
 }
 
 function stopSimulator() {
+    started = false;
     running = false;
     clearTimeout(timer);
 }
 
 module.exports = {
-    MATCH_ID, initializeMatch, simulateBall, startSimulator, stopSimulator
+    MATCH_ID, initializeMatch, simulateBall, noteVisit,
+    startSimulator, stopSimulator
 };

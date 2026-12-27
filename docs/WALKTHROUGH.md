@@ -91,6 +91,10 @@ people watch.
 
 ## Other questions worth being ready for
 
+**Does the match run when nobody is there?** No. It pauses after 10 minutes with no
+open connection and no API request, and the next visitor starts it again from the same
+ball. That saves database hours, storage and AI quota. Health checks don't count as visits.
+
 **With two servers, why isn't each ball bowled twice?** Both try. Each locks the
 match row first, and the one that gets it second sees a ball was just bowled and
 waits. If one server dies, the other carries on without any switchover.

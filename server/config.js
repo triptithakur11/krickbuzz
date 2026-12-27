@@ -19,6 +19,7 @@ const config = {
     trustProxyHops: number("TRUST_PROXY_HOPS", 0),
 
     ballIntervalMs: number("BALL_INTERVAL_MS", 2500),
+    idleStopMs: number("IDLE_STOP_MINUTES", 10) * 60 * 1000,
 
     geminiKey: process.env.GEMINI_API_KEY || "",
     geminiModel: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
