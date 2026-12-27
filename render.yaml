@@ -3,10 +3,10 @@ services:
     name: krikbuzz-live
     runtime: node
     region: singapore
-    plan: starter # the free plan sleeps, which would stop the match
+    plan: free # sleeps when idle, so ping /api/health to keep the match going
     buildCommand: cd client && npm ci --include=dev && npm run build && cd ../server && npm ci
-    preDeployCommand: cd server && npx prisma migrate deploy
-    startCommand: cd server && node index.js
+    # The free plan has no pre-deploy step, so migrate before starting
+    startCommand: cd server && npx prisma migrate deploy && exec node index.js
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION

@@ -115,4 +115,6 @@ if any client misses a ball, gets one out of order, or waits over a second.
 3. Fill in the secrets it asks for. `CLIENT_URL` is the Render address.
 4. Run the contract and load tests against the live link.
 
-Keep the paid plan during judging. Free services sleep, and the match stops with them.
+The free plan sleeps after about 15 minutes without visitors, and the match stops
+with it. During judging, have an uptime monitor open `/api/health` every 5 minutes,
+or set `plan: starter` in `render.yaml`.
