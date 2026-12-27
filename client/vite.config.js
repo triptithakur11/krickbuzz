@@ -1,11 +1,17 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// https://vite.dev/config/
+const api = 'http://localhost:5000'
+
 export default defineConfig({
-  devtools: {
-    // Remove this `apply` property to enable devtools for build as well
-    apply: 'serve',
-  },
   plugins: [react()],
+  // The CSP blocks inlined data URLs
+  build: { assetsInlineLimit: 0 },
+  server: {
+    fs: { allow: ['..'] },
+    proxy: {
+      '/api': api,
+      '/ws': { target: api.replace('http', 'ws'), ws: true },
+    },
+  },
 })

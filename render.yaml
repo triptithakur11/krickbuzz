@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    region: singapore
+    plan: starter # the free plan sleeps, which would stop the match
+    buildCommand: cd client && npm ci --include=dev && npm run build && cd ../server && npm ci
+    preDeployCommand: cd server && npx prisma migrate deploy
+    startCommand: cd server && node index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Set by Cloudflare to the visitor's real address
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: CLIENT_URL
+        sync: false

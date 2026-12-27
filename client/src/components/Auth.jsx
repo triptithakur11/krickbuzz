@@ -1,89 +1,91 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 
-export default function Auth({ onLogin }) {
+export default function Auth({ reason, onLogin, onClose }) {
     const [signup, setSignup] = useState(false);
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    const dialog = useRef(null);
 
-    async function submit(e) {
-        e.preventDefault();
+    useEffect(() => {
+        const el = dialog.current;
+        if (!el.open) el.showModal();
+        return () => el.close();
+    }, []);
+
+    async function submit(event) {
+        event.preventDefault();
         setLoading(true);
         setError("");
 
         try {
-            const data = await api(
-                `/auth/${signup ? "signup" : "login"}`,
-                {
-                    method: "POST",
-                    body: JSON.stringify(
-                        signup
-                            ? { name, email, password }
-                            : { email, password }
-                    )
-                }
-            );
-
-            onLogin(data);
+            onLogin(await api(`/auth/${signup ? "signup" : "login"}`, {
+                method: "POST",
+                body: signup ? { name, email, password } : { email, password }
+            }));
         } catch (err) {
             setError(err.message);
-        } finally {
             setLoading(false);
         }
     }
 
     return (
-        <section className="panel auth">
-            <h2>{signup ? "Create account" : "Fan Login"}</h2>
-
-            <form onSubmit={submit}>
-                {signup && (
-                    <input
-                        aria-label="Name"
-                        placeholder="Full name"
-                        value={name}
-                        onChange={e => setName(e.target.value)}
-                        required
-                    />
-                )}
-
-                <input
-                    type="email"
-                    aria-label="Email"
-                    placeholder="Email"
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                    required
-                />
-
-                <input
-                    type="password"
-                    aria-label="Password"
-                    placeholder="Password"
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    required
-                />
-
-                <button disabled={loading}>
-                    {loading ? "Please wait..." : signup ? "Signup" : "Login"}
+        <dialog ref={dialog} className="auth" aria-labelledby="auth-title"
+            onCancel={event => { event.preventDefault(); onClose(); }}
+            onClick={event => event.target === dialog.current && onClose()}>
+            <div className="auth-body">
+                <button type="button" className="close" aria-label="Close" onClick={onClose}>
+                    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                        <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
                 </button>
-            </form>
 
-            {error && <p className="error" role="alert">{error}</p>}
+                <h2 id="auth-title">{signup ? "Create your account" : "Sign in"}</h2>
+                {reason && <p className="hint">{reason}.</p>}
 
-            <button
-                className="secondary"
-                onClick={() => {
-                    setSignup(!signup);
-                    setError("");
-                }}
-            >
-                {signup ? "Already registered? Login" : "New fan? Signup"}
-            </button>
-        </section>
+                <form onSubmit={submit}>
+                    {signup && (
+                        <label>
+                            Name
+                            <input value={name} autoComplete="name" maxLength={40} required
+                                onChange={event => setName(event.target.value)} />
+                            <small>Other fans see this in chat.</small>
+                        </label>
+                    )}
+                    <label>
+                        Email
+                        <input type="email" value={email} autoComplete="email" required
+                            onChange={event => setEmail(event.target.value)} />
+                    </label>
+                    <label>
+                        Password
+                        <input type="password" value={password} required
+                            autoComplete={signup ? "new-password" : "current-password"}
+                            minLength={signup ? 8 : undefined}
+                            onChange={event => setPassword(event.target.value)} />
+                        {signup && <small>At least 8 characters.</small>}
+                    </label>
+
+                    {error && <p className="error" role="alert">{error}</p>}
+
+                    <button type="submit" disabled={loading}>
+                        {loading ? "One moment" : signup ? "Create account" : "Sign in"}
+                    </button>
+                </form>
+
+                <p className="auth-switch">
+                    {signup ? "Already have an account?" : "New here?"}{" "}
+                    <button type="button" className="link" onClick={() => {
+                        setSignup(!signup);
+                        setError("");
+                    }}>
+                        {signup ? "Sign in" : "Create an account"}
+                    </button>
+                </p>
+            </div>
+        </dialog>
     );
 }

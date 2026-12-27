@@ -1,21 +1,37 @@
-export const API_URL =
-    import.meta.env.VITE_API_URL || "http://localhost:5000";
+const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
-export const WS_URL = API_URL.replace(/^http/, "ws");
+export const WS_URL = (API_URL || window.location.origin).replace(/^http/, "ws");
 
-export async function api(path, options = {}) {
-    const res = await fetch(`${API_URL}/api${path}`, {
-        ...options,
-        headers: {
-            "Content-Type": "application/json",
-            ...options.headers
-        }
-    });
+let onSignedOut = () => {};
+export function whenSignedOut(handler) {
+    onSignedOut = handler;
+}
 
-    const data = await res.json();
+export async function api(path, { token, body, ...options } = {}) {
+    let res;
+
+    try {
+        res = await fetch(`${API_URL}/api${path}`, {
+            ...options,
+            body: body === undefined ? undefined : JSON.stringify(body),
+            headers: {
+                ...(body !== undefined && { "Content-Type": "application/json" }),
+                ...(token && { Authorization: `Bearer ${token}` })
+            }
+        });
+    } catch {
+        throw new Error("Can't reach the server. Check your connection.");
+    }
+
+    const data = await res.json().catch(() => null);
+
+    if (res.status === 401 && token) onSignedOut();
 
     if (!res.ok) {
-        throw new Error(data.message || "Request failed");
+        throw Object.assign(
+            new Error(data?.message || "Something went wrong. Try again."),
+            { status: res.status }
+        );
     }
 
     return data;

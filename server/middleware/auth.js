@@ -1,31 +1,49 @@
-const jwt = require("jsonwebtoken");
+const prisma = require("../db");
+const { verifyToken } = require("../tokens");
 
-function authenticate(req, res, next) {
+// Role is read from the database so changes apply immediately
+async function findUser(req) {
     const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer ")) return null;
 
-    if (!header || !header.startsWith("Bearer ")) {
-        return res.status(401).json({
-            message: "Authentication required"
-        });
-    }
-
-    const token = header.split(" ")[1];
-
+    let claims;
     try {
-        const decoded = jwt.verify(
-            token,
-            process.env.JWT_SECRET
-        );
+        claims = verifyToken(header.slice(7));
+    } catch {
+        return null;
+    }
+    if (typeof claims.userId !== "string") return null;
 
-        req.user = decoded;
+    const user = await prisma.user.findUnique({
+        where: { id: claims.userId },
+        select: {
+            id: true, name: true, email: true, role: true, tokenVersion: true
+        }
+    });
 
-        next();
+    if (!user || user.tokenVersion !== claims.version) return null;
+    return { ...user, userId: user.id };
+}
 
-    } catch (error) {
+async function authenticate(req, res, next) {
+    const user = await findUser(req);
+
+    if (!user) {
         return res.status(401).json({
-            message: "Invalid or expired token"
+            message: req.headers.authorization
+                ? "Invalid or expired token"
+                : "Authentication required"
         });
     }
+
+    req.user = user;
+    next();
+}
+
+async function optionalAuth(req, res, next) {
+    req.user = await findUser(req);
+    next();
 }
 
 module.exports = authenticate;
+module.exports.optionalAuth = optionalAuth;

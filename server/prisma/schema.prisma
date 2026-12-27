@@ -21,42 +21,66 @@ model User {
   createdAt    DateTime      @default(now())
   predictions  Prediction[]
   messages     ChatMessage[]
+
+  tokenVersion Int                @default(0)
+  pushSubs     PushSubscription[]
 }
 
 model Match {
-  id         String        @id @default(uuid())
+  id         String   @id @default(uuid())
   team1      String
   team2      String
-  runs       Int           @default(0)
-  wickets    Int           @default(0)
-  legalBalls Int           @default(0)
-  innings    Int           @default(1)
-  status     String        @default("live")
-  seq        Int           @default(0)
-  createdAt  DateTime      @default(now())
-  updatedAt  DateTime      @updatedAt
-  balls      Ball[]
+  runs       Int      @default(0)
+  wickets    Int      @default(0)
+  legalBalls Int      @default(0)
+  innings    Int      @default(1)
+  status     String   @default("live")
+  seq        Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Innings numbers never reset: odd = team1 bats first, even = team2 chases.
+  target     Int?
+  result     String?
+  striker    String?
+  nonStriker String?
+  bowler     String?
+  lastBallAt DateTime?
+
+  balls       Ball[]
   predictions Prediction[]
-  messages   ChatMessage[]
+  messages    ChatMessage[]
+  summaries   InningsSummary[]
 }
 
 model Ball {
-  id         String   @id @default(uuid())
+  id         String  @id @default(uuid())
   matchId    String
   seq        Int
   innings    Int
   over       Int
   ball       Int
   runs       Int
-  isWicket   Boolean  @default(false)
-  isLegal    Boolean  @default(true)
+  isWicket   Boolean @default(false)
+  isLegal    Boolean @default(true)
   outcome    String
   commentary String?
-  createdAt  DateTime @default(now())
+
+  batter       String?
+  nonStriker   String?
+  bowler       String?
+  dismissal    String?
+  fielder      String?
+  batRuns      Int     @default(0)
+  extras       Int     @default(0)
+  commentaryBy String?
+
+  createdAt DateTime @default(now())
 
   match Match @relation(fields: [matchId], references: [id])
 
   @@unique([matchId, seq])
+  @@index([matchId, innings, over])
 }
 
 model Prediction {
@@ -68,12 +92,14 @@ model Prediction {
   bucket    String
   points    Int      @default(0)
   settled   Boolean  @default(false)
+  void      Boolean  @default(false)
   createdAt DateTime @default(now())
 
   user  User  @relation(fields: [userId], references: [id])
   match Match @relation(fields: [matchId], references: [id])
 
   @@unique([userId, matchId, innings, over])
+  @@index([matchId, settled])
 }
 
 model ChatMessage {
@@ -88,4 +114,32 @@ model ChatMessage {
 
   @@index([matchId, createdAt])
   @@index([userId, createdAt])
+}
+
+model InningsSummary {
+  id         String   @id @default(uuid())
+  matchId    String
+  innings    Int
+  headline   String
+  text       String
+  highlights Json
+  writtenBy  String   @default("auto")
+  createdAt  DateTime @default(now())
+
+  match Match @relation(fields: [matchId], references: [id])
+
+  @@unique([matchId, innings])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

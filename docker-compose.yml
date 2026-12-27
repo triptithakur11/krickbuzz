@@ -1,0 +1,59 @@
+# Two API instances behind nginx, sharing Postgres and Redis.
+#
+#   JWT_SECRET=$(openssl rand -hex 32) docker compose up --build
+#   http://localhost:8080
+x-api: &api
+  build: .
+  image: krikbuzz-live
+  environment: &env
+    DATABASE_URL: postgresql://krikbuzz:krikbuzz@db:5432/krikbuzz
+    REDIS_URL: redis://redis:6379
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to 32 or more characters}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+    VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+    CLIENT_URL: http://localhost:8080
+    TRUST_PROXY_HOPS: "1"
+  restart: unless-stopped
+
+services:
+  migrate:
+    <<: *api
+    command: npx prisma migrate deploy
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+
+  api1: &instance
+    <<: *api
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+
+  api2:
+    <<: *instance
+
+  nginx:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["8080:80"]
+    depends_on: [api1, api2]
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: krikbuzz
+      POSTGRES_PASSWORD: krikbuzz
+      POSTGRES_DB: krikbuzz
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U krikbuzz"]
+      interval: 2s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no
+
+volumes:
+  db:

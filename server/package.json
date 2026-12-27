@@ -1,27 +1,43 @@
 {
-  "name": "server",
+  "name": "krikbuzz-live-server",
   "version": "1.0.0",
-  "description": "",
+  "description": "Krikbuzz Live API, WebSocket hub and ball simulator",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "db:deploy": "prisma migrate deploy",
+    "postinstall": "prisma generate",
+    "test": "npm run test:unit && npm run test:contract",
+    "test:unit": "node --test test/unit.test.js",
+    "test:contract": "node --test test/contract.test.js",
+    "loadtest": "node scripts/loadtest.js",
+    "make-admin": "node scripts/make-admin.js"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "@google/genai": "^3.12.0",
     "@prisma/client": "^6.19.3",
-    "bcryptjs": "^3.0.3",
+    "bcrypt": "^6.0.0",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "helmet": "^9.0.0",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",
-    "test": "^3.3.0",
-    "ws": "^8.23.4"
+    "prisma": "^6.19.3",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
-  "devDependencies": {
-    "prisma": "^6.19.3"
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "overrides": {
+    "effect": "^3.22.1",
+    "deepmerge-ts": "^8.0.0"
   }
 }

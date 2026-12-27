@@ -1,120 +1,96 @@
 const express = require("express");
+const { z } = require("zod");
+
 const prisma = require("../db");
 const authenticate = require("../middleware/auth");
+const { optionalAuth } = require("../middleware/auth");
+const validate = require("../middleware/validate");
+const { rateLimit, byUser } = require("../middleware/rateLimit");
+const { inningsComplete } = require("../engine");
+const { BUCKETS, getLeaderboard } = require("../predictions");
 
 const router = express.Router();
 
-router.post("/:id/predictions", authenticate, async (req, res) => {
-    try {
+const schema = z.object({
+    innings: z.int("innings must be a whole number").min(1),
+    over: z.int("over must be a whole number").min(0).max(19),
+    bucket: z.enum(BUCKETS, "bucket must be 0-5, 6-10 or 11+")
+});
+
+const fail = (status, message) => Object.assign(
+    new Error(message), { status, expose: true }
+);
+
+function isOpen(match, innings, over) {
+    const currentOver = Math.floor(match.legalBalls / 6);
+    const complete = inningsComplete(match);
+
+    if (innings === match.innings) return !complete && over >= currentOver;
+
+    return innings === match.innings + 1 &&
+        over === 0 &&
+        (complete || currentOver >= 19);
+}
+
+router.post(
+    "/:id/predictions",
+    authenticate,
+    rateLimit({ name: "predict", limit: 30, windowMs: 60000, key: byUser }),
+    validate(schema, "Invalid prediction"),
+    async (req, res) => {
         const matchId = req.params.id;
         const { innings, over, bucket } = req.body;
 
-        if (
-            !Number.isInteger(innings) || innings < 1 ||
-            !Number.isInteger(over) || over < 0 || over >= 20 ||
-            !["0-5", "6-10", "11+"].includes(bucket)
-        ) {
-            return res.status(400).json({
-                message: "Invalid prediction"
-            });
-        }
+        try {
+            const prediction = await prisma.$transaction(async tx => {
+                // Shared lock: the over can't start between this check and the insert
+                await tx.$queryRaw`
+                    SELECT 1 FROM "Match" WHERE "id" = ${matchId} FOR SHARE`;
 
-        const prediction = await prisma.$transaction(async tx => {
-            const match = await tx.match.findUnique({
-                where: { id: matchId }
-            });
+                const match = await tx.match.findUnique({
+                    where: { id: matchId }
+                });
 
-            if (!match) throw new Error("MATCH_NOT_FOUND");
-
-            const currentOver = Math.floor(match.legalBalls / 6);
-
-            if (
-                innings !== match.innings ||
-                over < currentOver ||
-                match.wickets >= 10
-            ) {
-                throw new Error("PREDICTION_LOCKED");
-            }
-
-            const started = await tx.ball.findFirst({
-                where: { matchId, innings, over }
-            });
-
-            if (started) throw new Error("PREDICTION_LOCKED");
-
-            return tx.prediction.create({
-                data: {
-                    userId: req.user.userId,
-                    matchId,
-                    innings,
-                    over,
-                    bucket
+                if (!match) throw fail(404, "Match not found");
+                if (!isOpen(match, innings, over)) {
+                    throw fail(409, "Prediction locked");
                 }
+
+                const started = await tx.ball.findFirst({
+                    where: { matchId, innings, over },
+                    select: { id: true }
+                });
+                if (started) throw fail(409, "Prediction locked");
+
+                return tx.prediction.create({
+                    data: {
+                        userId: req.user.userId, matchId, innings, over, bucket
+                    }
+                });
             });
-        }, {
-            isolationLevel: "Serializable"
-        });
 
-        res.status(201).json(prediction);
-
-    } catch (error) {
-        if (error.message === "MATCH_NOT_FOUND")
-            return res.status(404).json({ message: "Match not found" });
-
-        if (error.message === "PREDICTION_LOCKED")
-            return res.status(409).json({ message: "Prediction locked" });
-
-        if (error.code === "P2002")
-            return res.status(409).json({ message: "Already predicted" });
-
-        if (error.code === "P2034")
-            return res.status(409).json({ message: "Please retry" });
-
-        res.status(500).json({ message: "Prediction failed" });
-    }
-});
-router.get("/:id/leaderboard", async (req, res) => {
-    try {
-        const matchId = req.params.id;
-
-        const scores = await prisma.prediction.groupBy({
-            by: ["userId"],
-            where: {
-                matchId,
-                settled: true
-            },
-            _sum: {
-                points: true
-            },
-            orderBy: [
-                { _sum: { points: "desc" } },
-                { userId: "asc" }
-            ]
-        });
-
-        const users = await prisma.user.findMany({
-            where: {
-                id: { in: scores.map(s => s.userId) }
-            },
-            select: {
-                id: true,
-                name: true
+            res.status(201).json(prediction);
+        } catch (error) {
+            if (error.code === "P2002") {
+                return res.status(409).json({ message: "Already predicted" });
             }
-        });
-
-        const leaderboard = scores.map((score, index) => ({
-            rank: index + 1,
-            userId: score.userId,
-            name: users.find(u => u.id === score.userId)?.name,
-            points: score._sum.points ?? 0
-        }));
-
-        res.json({ leaderboard });
-
-    } catch (error) {
-        res.status(500).json({
-            message: "Failed to fetch leaderboard"
-        });
+            throw error;
+        }
     }
+);
+
+router.get("/:id/predictions/me", authenticate, async (req, res) => {
+    const predictions = await prisma.prediction.findMany({
+        where: { userId: req.user.userId, matchId: req.params.id },
+        orderBy: [{ innings: "desc" }, { over: "desc" }],
+        take: 12
+    });
+
+    res.json({ predictions });
 });
+
+router.get("/:id/leaderboard", optionalAuth, async (req, res) => {
+    res.json(await getLeaderboard(prisma, req.params.id, req.user?.userId));
+});
+
 module.exports = router;

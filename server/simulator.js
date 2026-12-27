@@ -1,17 +1,30 @@
 const prisma = require("./db");
-const { broadcast } = require("./websocket");
-const { settlePredictions } = require("./predictions");
-const { commentary } = require("./ai");
+const config = require("./config");
+const log = require("./logger");
+const { broadcast, catchUp } = require("./websocket");
+const { playBall } = require("./engine");
+const {
+    settlePredictions, voidPredictions, getLeaderboard
+} = require("./predictions");
+const { templateLine, queueCommentary } = require("./commentary");
+const { summariseInnings } = require("./summary");
+const { notifyWicket } = require("./push");
+
+const MATCH_ID = "demo";
+const MATCH_FIELDS = [
+    "seq", "innings", "runs", "wickets", "legalBalls",
+    "target", "result", "striker", "nonStriker", "bowler"
+];
 
 let running = false;
-let busy = false;
+let timer;
 
 async function initializeMatch() {
     await prisma.match.upsert({
-        where: { id: "demo" },
+        where: { id: MATCH_ID },
         update: {},
         create: {
-            id: "demo",
+            id: MATCH_ID,
             team1: "India",
             team2: "Australia",
             status: "live"
@@ -19,172 +32,124 @@ async function initializeMatch() {
     });
 }
 
-function generateOutcome() {
-    const outcomes = [
-        { outcome: "DOT", runs: 0 },
-        { outcome: "SINGLE", runs: 1 },
-        { outcome: "DOUBLE", runs: 2 },
-        { outcome: "FOUR", runs: 4 },
-        { outcome: "SIX", runs: 6 },
-        { outcome: "WICKET", runs: 0, isWicket: true },
-        { outcome: "WIDE", runs: 1, isLegal: false },
-        { outcome: "NO_BALL", runs: 1, isLegal: false }
-    ];
+// The row lock means only one instance bowls each ball
+async function simulateBall({ force = false } = {}) {
+    const result = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`
+            SELECT 1 FROM "Match" WHERE "id" = ${MATCH_ID} FOR UPDATE`;
 
-    return {
-        isWicket: false,
-        isLegal: true,
-        ...outcomes[Math.floor(Math.random() * outcomes.length)]
-    };
-}
+        // Read after taking the lock, using the database clock
+        const [current] = await tx.$queryRaw`
+            SELECT *, clock_timestamp() AT TIME ZONE 'UTC' AS "dbNow"
+            FROM "Match" WHERE "id" = ${MATCH_ID}`;
 
-async function generateCommentary(ball) {
-    let text;
+        if (!current) throw new Error("demo match is missing");
 
-    try {
-        text = await commentary(ball);
-    } catch {
-        text = `${ball.outcome} — ${ball.runs} runs.`;
-    }
+        const elapsed = current.lastBallAt
+            ? current.dbNow - current.lastBallAt
+            : Infinity;
 
-    try {
-        const updated = await prisma.ball.update({
-            where: { id: ball.id },
-            data: {
-                commentary: text || `${ball.outcome} — ${ball.runs} runs.`
-            }
-        });
-
-        broadcast({
-            type: "commentary",
-            matchId: ball.matchId,
-            seq: ball.seq,
-            commentary: updated.commentary
-        });
-
-    } catch (error) {
-        console.error(error.message);
-    }
-}
-
-async function simulateBall() {
-    if (busy) return null;
-
-    busy = true;
-
-    try {
-        const result = await prisma.$transaction(async tx => {
-            let match = await tx.match.findUnique({
-                where: { id: "demo" }
-            });
-
-            if (!match) return null;
-
-            if (match.legalBalls >= 120 || match.wickets >= 10) {
-                match = await tx.match.update({
-                    where: { id: "demo" },
-                    data: {
-                        runs: 0,
-                        wickets: 0,
-                        legalBalls: 0,
-                        innings: { increment: 1 }
-                    }
-                });
-            }
-
-            const outcome = generateOutcome();
-
-            const ball = await tx.ball.create({
-                data: {
-                    matchId: match.id,
-                    seq: match.seq + 1,
-                    innings: match.innings,
-                    over: Math.floor(match.legalBalls / 6),
-                    ball: (match.legalBalls % 6) + 1,
-                    ...outcome
-                }
-            });
-
-            const updatedMatch = await tx.match.update({
-                where: { id: match.id },
-                data: {
-                    runs: { increment: outcome.runs },
-                    wickets: {
-                        increment: outcome.isWicket ? 1 : 0
-                    },
-                    legalBalls: {
-                        increment: outcome.isLegal ? 1 : 0
-                    },
-                    seq: { increment: 1 }
-                }
-            });
-
-            const overCompleted =
-                outcome.isLegal &&
-                updatedMatch.legalBalls % 6 === 0;
-
-            const inningsCompleted =
-                updatedMatch.wickets >= 10 ||
-                updatedMatch.legalBalls >= 120;
-
-            if (overCompleted || inningsCompleted) {
-                await settlePredictions(
-                    tx,
-                    match.id,
-                    ball.innings,
-                    ball.over
-                );
-            }
-
-            return { ball, match: updatedMatch };
-
-        }, {
-            isolationLevel: "Serializable"
-        });
-
-        if (result) {
-            broadcast({
-                type: "ball",
-                seq: result.ball.seq,
-                ball: result.ball,
-                match: result.match
-            });
-
-            void generateCommentary(result.ball);
+        if (!force && elapsed < config.ballIntervalMs) {
+            return {
+                seq: current.seq,
+                waitMs: config.ballIntervalMs - elapsed
+            };
         }
 
-        return result;
+        const played = playBall(current);
 
-    } finally {
-        busy = false;
+        if (played.newInnings) {
+            await voidPredictions(tx, MATCH_ID, played.ball.innings - 1);
+        }
+
+        const ball = await tx.ball.create({
+            data: {
+                ...played.ball,
+                commentary: templateLine(played.ball),
+                commentaryBy: "auto"
+            }
+        });
+
+        const match = await tx.match.update({
+            where: { id: MATCH_ID },
+            data: {
+                ...Object.fromEntries(
+                    MATCH_FIELDS.map(field => [field, played.match[field]])
+                ),
+                lastBallAt: current.dbNow
+            }
+        });
+
+        if (played.overCompleted || played.inningsCompleted) {
+            await settlePredictions(tx, MATCH_ID, ball.innings, ball.over);
+        }
+        if (played.inningsCompleted) {
+            await voidPredictions(tx, MATCH_ID, ball.innings);
+        }
+
+        return { ...played, ball, match };
+    }, { maxWait: 5000, timeout: 10000 });
+
+    if (result.ball) {
+        broadcast({
+            type: "ball",
+            seq: result.ball.seq,
+            matchId: MATCH_ID,
+            ball: result.ball,
+            match: result.match
+        });
+        void afterBall(result);
+    } else {
+        catchUp(MATCH_ID, result.seq);
+    }
+
+    return result;
+}
+
+async function afterBall({ ball, match, overCompleted, inningsCompleted }) {
+    try {
+        queueCommentary(ball);
+        if (ball.isWicket) void notifyWicket(ball, match);
+        if (inningsCompleted) void summariseInnings(match);
+
+        if (overCompleted || inningsCompleted) {
+            const { leaderboard } = await getLeaderboard(prisma, MATCH_ID);
+            broadcast({
+                type: "leaderboard", matchId: MATCH_ID, leaderboard
+            });
+        }
+    } catch (error) {
+        log.error("after-ball work failed", { error: error.message });
     }
 }
 
 function startSimulator() {
     if (running) return;
-
     running = true;
 
     async function tick() {
-        const start = Date.now();
+        const started = Date.now();
+        let delay;
 
         try {
-            await simulateBall();
+            const { waitMs } = await simulateBall();
+            delay = waitMs ?? config.ballIntervalMs - (Date.now() - started) / 2;
         } catch (error) {
-            console.error(error.message);
+            log.error("ball failed", { error: error.message });
+            delay = 300;
         }
 
-        setTimeout(
-            tick,
-            Math.max(0, 3000 - (Date.now() - start))
-        );
+        if (running) timer = setTimeout(tick, Math.max(5, delay));
     }
 
-    tick();
+    void tick();
+}
+
+function stopSimulator() {
+    running = false;
+    clearTimeout(timer);
 }
 
 module.exports = {
-    initializeMatch,
-    simulateBall,
-    startSimulator
+    MATCH_ID, initializeMatch, simulateBall, startSimulator, stopSimulator
 };
