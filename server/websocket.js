@@ -10,6 +10,7 @@ const MAX_CACHED_PAGES = 200;
 const MAX_SOCKETS_PER_IP = 300;
 const HIGH_WATER = 1024 * 1024;
 const DROP_AT = 8 * 1024 * 1024;
+const CLOSE_GRACE_MS = 2000;
 
 let wss;
 let heartbeat;
@@ -102,7 +103,7 @@ async function replay(socket) {
         for (const data of pending) send(socket, data);
     } catch (error) {
         log.error("replay failed", { error: error.message });
-        socket.close(1011, "Replay failed");
+        refuse(socket, 1011, "Replay failed");
     }
 }
 
@@ -173,6 +174,18 @@ function allowedOrigin(req) {
     return config.clientUrls.includes(origin);
 }
 
+// Render's proxy doesn't pass on our close code and leaves the fan hanging, so
+// say why in a message first, and don't wait long for the close to finish
+function refuse(socket, code, message) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+
+    socket.send(JSON.stringify({ type: "refused", code, message }));
+    socket.close(code, message);
+
+    const timer = setTimeout(() => socket.terminate(), CLOSE_GRACE_MS);
+    socket.once("close", () => clearTimeout(timer));
+}
+
 async function connect(socket, req) {
     socket.pending = [];
     socket.replaying = true;
@@ -191,7 +204,7 @@ async function connect(socket, req) {
     });
 
     if (open > MAX_SOCKETS_PER_IP) {
-        return socket.close(1013, "Too many connections");
+        return refuse(socket, 1013, "Too many connections");
     }
 
     const params = new URL(req.url, "http://localhost").searchParams;
@@ -200,7 +213,7 @@ async function connect(socket, req) {
 
     if (!matchId || matchId.length > 64 ||
         (since !== null && (!Number.isSafeInteger(since) || since < 0))) {
-        return socket.close(1008, "Invalid parameters");
+        return refuse(socket, 1008, "Invalid parameters");
     }
 
     // Set before the first query so no live ball is missed
@@ -210,7 +223,7 @@ async function connect(socket, req) {
         const match = await prisma.match.findUnique({
             where: { id: matchId }
         });
-        if (!match) return socket.close(1008, "Match not found");
+        if (!match) return refuse(socket, 1008, "Match not found");
 
         noteSeq(matchId, match.seq);
         socket.lastSeq = Math.min(since ?? match.seq, match.seq);
@@ -223,7 +236,7 @@ async function connect(socket, req) {
         send(socket, { type: "match", matchId, match: current });
     } catch (error) {
         log.error("socket setup failed", { error: error.message });
-        socket.close(1011, "Replay failed");
+        refuse(socket, 1011, "Replay failed");
     }
 }
 

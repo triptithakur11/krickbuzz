@@ -257,9 +257,12 @@ test("a reconnecting fan gets every missed ball before live ones", async () => {
 });
 
 test("bad sockets are turned away", async () => {
-    assert.equal(await listen("matchId=demo&since=-1").closed, 1008);
-    assert.equal(await listen("matchId=nope&since=0").closed, 1008);
-    assert.equal(await listen("since=0").closed, 1008);
+    for (const query of ["matchId=demo&since=-1", "matchId=nope&since=0", "since=0"]) {
+        const { closed, messages } = listen(query);
+        const code = await closed;
+        assert.deepEqual(messages.map(m => [m.type, m.code]), [["refused", 1008]]);
+        assert.equal(code, 1008);
+    }
 
     const evil = new WebSocket(
         `${BASE.replace(/^http/, "ws")}/ws?matchId=demo&since=0`,

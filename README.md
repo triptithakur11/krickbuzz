@@ -88,6 +88,7 @@ going up as matches repeat: odd innings are India, even are Australia.
 in order as `{ "type": "ball", "seq", "ball" }`, then a `match` message, then
 live balls. Other types: `commentary`, `chat`, `leaderboard`, `summary`. Leave
 out `since` to get only new balls.
+A bad request gets `{ "type": "refused", "code", "message" }`, then the server closes.
 
 ## Tests
 
